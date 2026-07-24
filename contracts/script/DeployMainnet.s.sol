@@ -28,9 +28,9 @@ import {ManualOracle} from "../src/oracles/ManualOracle.sol";
  * Optional env:
  *   PLATFORM_WALLET  - team/platform recipient for TaxCollector USDG split + WOOD.setTax
  *                      snapshot. Defaults to deployer.
- *   TAX_LOCK         - if "1" / "true", permanently lock WOOD tax config after setting 5%
- *                      (matches testnet live proof). Default: unlocked (can retune before
- *                      a deliberate lock).
+ *
+ * Tax is permanently locked at deploy (taxLocked=true) — same as testnet live proof.
+ * setTaxedPair remains open so the real WOOD market can still be listed after deploy.
  *
  * Dry-run (simulate only, no txs sent):
  *   cd contracts && set -a && source .env && set +a
@@ -106,14 +106,13 @@ contract DeployMainnet is Script {
         uint256 pk = vm.envUint("PRIVATE_KEY");
         address deployer = vm.addr(pk);
         address platform = vm.envOr("PLATFORM_WALLET", deployer);
-        bool taxLock = _envBool("TAX_LOCK");
 
         console2.log("Deployer       ", deployer);
         console2.log("Chain ID       ", block.chainid);
         console2.log("USDG           ", usdg);
         console2.log("SEED_USDG_RAW  ", seedRaw);
         console2.log("PLATFORM_WALLET", platform);
-        console2.log("TAX_LOCK       ", taxLock);
+        console2.log("TAX_LOCK       ", true);
         console2.log("Deployer ETH   ", deployer.balance);
         console2.log("Deployer USDG  ", IERC20(usdg).balanceOf(deployer));
 
@@ -122,7 +121,7 @@ contract DeployMainnet is Script {
         }
 
         vm.startBroadcast(pk);
-        Deployed memory d = _deployAll(deployer, platform, taxLock, usdg, seedRaw);
+        Deployed memory d = _deployAll(deployer, platform, usdg, seedRaw);
         vm.stopBroadcast();
 
         console2.log("");
@@ -147,28 +146,15 @@ contract DeployMainnet is Script {
         console2.log("");
         console2.log("Transfer tax: 5% (500 bps) on registered pairs (testnet parity).");
         console2.log("TaxCollector USDG split: 33.4% Treasury / 66.6% platform.");
-        console2.log("taxLocked      ", d.taxLocked);
+        console2.log("taxLocked      ", d.taxLocked, "(permanent - setTax disabled)");
         console2.log("No Heist market / no setTaxedPair yet - register pool then WOOD.setTaxedPair.");
         console2.log("Post-deploy smoke cast: script/MAINNET_POST_DEPLOY.md");
     }
 
-    function _envBool(string memory key) internal view returns (bool) {
-        // forge envOr string — treat "1" / "true" / "TRUE" as true; missing → false.
-        try vm.envString(key) returns (string memory v) {
-            bytes32 h = keccak256(bytes(v));
-            return h == keccak256("1") || h == keccak256("true") || h == keccak256("TRUE") || h == keccak256("yes");
-        } catch {
-            return false;
-        }
-    }
-
-    function _deployAll(
-        address deployer,
-        address platform,
-        bool taxLock,
-        address usdg,
-        uint256 seedRaw
-    ) internal returns (Deployed memory d) {
+    function _deployAll(address deployer, address platform, address usdg, uint256 seedRaw)
+        internal
+        returns (Deployed memory d)
+    {
         d.usdg = usdg;
         d.seedRaw = seedRaw;
         d.platform = platform;
@@ -190,7 +176,7 @@ contract DeployMainnet is Script {
         d.taxCollector = address(new TaxCollector(d.auth, d.wood, d.usdg));
 
         _grantRoles(d, deployer);
-        _wireTax(d, taxLock);
+        _wireTax(d);
         _seedUsdg(d, deployer, seedRaw);
         _bootstrapWood(d, deployer);
 
@@ -198,6 +184,7 @@ contract DeployMainnet is Script {
         d.excess = Treasury(d.treasury).excessReserves();
         d.backing = Treasury(d.treasury).backingPerWood();
         d.taxLocked = WOOD(d.wood).taxLocked();
+        require(d.taxLocked, "wiring: tax not locked");
     }
 
     function _grantRoles(Deployed memory d, address deployer) internal {
@@ -222,18 +209,20 @@ contract DeployMainnet is Script {
         require(auth.hasRole(auth.BOND_MANAGER(), d.heist), "wiring: heist !BOND_MANAGER");
     }
 
-    /// @dev Enable the testnet-proven 5% pair tax and wire TaxCollector for convert() proceeds.
+    /// @dev Enable the testnet-proven 5% pair tax, permanently lock it, and wire TaxCollector.
     ///      Tax is inert until governor calls WOOD.setTaxedPair(pool, true).
-    function _wireTax(Deployed memory d, bool taxLock) internal {
+    ///      setTaxedPair is intentionally NOT covered by the lock.
+    function _wireTax(Deployed memory d) internal {
         WOOD wood = WOOD(d.wood);
         TaxCollector collector = TaxCollector(d.taxCollector);
 
         // Collector must be exempt so convert() sells into a taxed pair don't re-skim.
         wood.setTaxExempt(d.taxCollector, true);
 
-        // Full WOOD tax → TaxCollector. platformFeeBps/wallet are the lockable config snapshot
+        // Full WOOD tax → TaxCollector. platformFeeBps/wallet are the locked config snapshot
         // (same 66.6% platform surface as testnet); raw WOOD does not split here.
-        wood.setTax(TAX_BPS, PLATFORM_FEE_BPS, d.platform, d.taxCollector, taxLock);
+        // lock=true freezes rate/split/wallets forever (TaxLocked on any later setTax).
+        wood.setTax(TAX_BPS, PLATFORM_FEE_BPS, d.platform, d.taxCollector, true);
 
         // After convert(WOOD→USDG): 33.4% to Treasury reserves path, 66.6% to platform.
         // Treasury receives USDG as an EOA-style transfer — governor may later deposit into RFV.
@@ -243,6 +232,7 @@ contract DeployMainnet is Script {
         require(wood.taxBps() == TAX_BPS, "wiring: taxBps != 500");
         require(wood.treasuryWallet() == d.taxCollector, "wiring: tax !TaxCollector");
         require(wood.isTaxExempt(d.taxCollector), "wiring: collector !exempt");
+        require(wood.taxLocked(), "wiring: tax not locked");
         require(collector.treasuryBps() == TREASURY_TAX_BPS, "wiring: collector treasuryBps");
         require(collector.teamBps() == PLATFORM_FEE_BPS, "wiring: collector teamBps");
     }

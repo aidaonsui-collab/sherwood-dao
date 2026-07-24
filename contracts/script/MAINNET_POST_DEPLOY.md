@@ -4,8 +4,9 @@ After a successful `DeployMainnet` broadcast, fill in the printed addresses and 
 against Robinhood Chain mainnet.
 
 **Deploy defaults (testnet parity):** WOOD transfer tax is **5% (500 bps)** on registered
-pairs only; TaxCollector is exempt and split **33.4% Treasury / 66.6% platform**. Tax stays
-inert until `WOOD.setTaxedPair(pool, true)`. Optional `TAX_LOCK=1` freezes the rate forever.
+pairs only; TaxCollector is exempt and split **33.4% Treasury / 66.6% platform**. Tax config
+is **permanently locked** at deploy (`taxLocked=true` — no later `setTax`). Tax stays inert
+until `WOOD.setTaxedPair(pool, true)` (pair listing is still open after lock).
 
 This smoke exercises **stake / unstake** — no bond market, no pool.
 
