@@ -10,6 +10,7 @@
 | **5% tax locked** (`taxBps=500`, `taxLocked=true`) | Yes |
 | Tax **active** on a pair | **No** — needs `setTaxedPair` |
 | TaxCollector **convert()** | **No** — needs router + WOOD oracle |
+| **EthHeistRouter** (buy with ETH) | **If `WETH_ADDRESS` set** — still needs `V2_ROUTER` |
 | Heist bond market | **No** |
 | RangeBound spot oracle | **No** |
 | Multi-asset RFV (SGOV) | **No** |
@@ -34,8 +35,9 @@ export USDG_ORACLE=0x...
 # 1) Activate 5% tax on the live WOOD/USDG pair
 export WOOD_PAIR=0x...
 
-# 2) TaxCollector convert path (V2 router + WOOD spot for sandwich floor)
-export V2_ROUTER=0x...
+# 2) TaxCollector convert path + EthHeistRouter (ETH → USDG → bond)
+export V2_ROUTER=0x...                   # WETH/USDG (and WOOD/USDG for tax convert)
+export ETH_HEIST_ROUTER=0x...            # from DeployMainnet if WETH_ADDRESS was set
 export TAX_POOL=0x...                    # optional, informational
 export WOOD_SPOT_PRICE_WAD=1000000000000000000   # $1 ManualOracle, or set WOOD_SPOT_ORACLE=
 # export WOOD_SPOT_ORACLE=0x...
@@ -69,9 +71,22 @@ forge script script/ConfigureMainnet.s.sol --tc ConfigureMainnet \
 1. Resolve WOOD spot oracle (existing or deploy `ManualOracle`)
 2. `WOOD.setTaxedPair(WOOD_PAIR, true)` → 5% tax goes live on buys/sells
 3. `TaxCollector.setRouter` + `setWoodOracle` + `setMaxSlippageBps`
-4. `RangeBound.setSpotOracle`
-5. `Heist.setMarket(USDG, …)` if `HEIST_ENABLE=1`
-6. `Treasury.registerAsset(SGOV, …)` if `SGOV_ADDRESS` set
+4. `EthHeistRouter.setRouter(V2_ROUTER)` if `ETH_HEIST_ROUTER` set
+5. `RangeBound.setSpotOracle`
+6. `Heist.setMarket(USDG, …)` if `HEIST_ENABLE=1`
+7. `Treasury.registerAsset(SGOV, …)` if `SGOV_ADDRESS` set
+
+### Buy with ETH (after Heist market + EthHeistRouter router are live)
+
+```bash
+# minUsdgOut = slippage floor in USDG raw units (6 dec on mainnet)
+ETH_ROUTER=0x...
+cast send "$ETH_ROUTER" "bondWithEth(uint256,uint256)" \
+  0 $(($(date +%s)+600)) \
+  --value 0.1ether --rpc-url "$RPC" --private-key "$PRIVATE_KEY"
+```
+
+Flow: ETH → swap to USDG on V2 path → `Heist.depositFor(buyer)` → bond credits the sender.
 
 ### Notes
 

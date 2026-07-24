@@ -13,6 +13,7 @@ import {Vault} from "../src/Vault.sol";
 import {RangeBound} from "../src/RangeBound.sol";
 import {MockOracle} from "../src/oracles/MockOracle.sol";
 import {TaxCollector, ITaxSwapRouter} from "../src/TaxCollector.sol";
+import {EthHeistRouter, IUniswapV2Router02, IWETH} from "../src/EthHeistRouter.sol";
 import {Redeem} from "../src/Redeem.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
@@ -578,6 +579,61 @@ contract SherwoodTest is Test {
         vm.stopPrank();
     }
 
+    // ── ETH → USDG → Heist (EthHeistRouter) ───────────────────────────────────
+
+    function test_heist_depositFor_creditsBeneficiary() public {
+        uint256 minPrice = heist.rfvFloor() * (10_000 + heist.protocolMintBps()) / 10_000;
+        vm.prank(owner);
+        heist.setMarket(address(usdg), address(usdgOracle), 18, 10_000 ether, minPrice, 1 days);
+
+        // alice holds USDG but bonds for bob via depositFor
+        usdg.mint(alice, 1_000 ether);
+        vm.startPrank(alice);
+        usdg.approve(address(heist), type(uint256).max);
+        uint256 payout = heist.depositFor(bob, 1_000 ether);
+        vm.stopPrank();
+
+        (uint256 bondPayout,,,,) = heist.bonds(bob);
+        assertEq(bondPayout, payout);
+        (uint256 aliceBond,,,,) = heist.bonds(alice);
+        assertEq(aliceBond, 0);
+    }
+
+    function test_ethHeistRouter_bondWithEth() public {
+        uint256 minPrice = heist.rfvFloor() * (10_000 + heist.protocolMintBps()) / 10_000;
+        vm.prank(owner);
+        heist.setMarket(address(usdg), address(usdgOracle), 18, 10_000 ether, minPrice, 1 days);
+
+        MockWETH weth = new MockWETH();
+        // 1 ETH → 2000 USDG (fixed test rate)
+        MockEthRouter mockRouter = new MockEthRouter(address(weth), address(usdg), 2000e18);
+        EthHeistRouter ethRouter =
+            new EthHeistRouter(address(auth), address(heist), address(weth), address(usdg));
+        vm.prank(owner);
+        ethRouter.setRouter(address(mockRouter));
+
+        vm.deal(bob, 1 ether);
+        vm.prank(bob);
+        (uint256 payout, uint256 quoteOut) = ethRouter.bondWithEth{value: 1 ether}(1, block.timestamp + 1 hours);
+
+        assertEq(quoteOut, 2000 ether);
+        uint256 expected = uint256(2000 ether) * 1e18 / minPrice;
+        assertEq(payout, expected);
+        (uint256 bondPayout,,,, uint256 pricePaid) = heist.bonds(bob);
+        assertEq(bondPayout, expected);
+        assertEq(pricePaid, 2000 ether); // USDG @ $1
+        assertEq(usdg.balanceOf(address(treasury)), 1_500_000 ether + 2000 ether);
+    }
+
+    function test_ethHeistRouter_requiresRouter() public {
+        MockWETH weth = new MockWETH();
+        EthHeistRouter ethRouter =
+            new EthHeistRouter(address(auth), address(heist), address(weth), address(usdg));
+        vm.deal(bob, 1 ether);
+        vm.prank(bob);
+        vm.expectRevert(EthHeistRouter.NotConfigured.selector);
+        ethRouter.bondWithEth{value: 1 ether}(0, block.timestamp + 1);
+    }
     // ── Low fixes: setAsset requires prior registration (else silently uncounted) ──────────────
 
     function test_treasury_setAsset_unregistered_reverts() public {
@@ -1267,3 +1323,66 @@ contract SherwoodTest is Test {
         assertGt(treasury.totalReserves(), 0);
     }
 }
+
+/// @dev Minimal WETH for EthHeistRouter tests.
+contract MockWETH is ERC20 {
+    constructor() ERC20("Wrapped ETH", "WETH") {}
+
+    function deposit() external payable {
+        _mint(msg.sender, msg.value);
+    }
+
+    receive() external payable {
+        _mint(msg.sender, msg.value);
+    }
+}
+
+/// @dev ETH → USDG at a fixed USDG-per-ETH rate (18-dec).
+contract MockEthRouter is IUniswapV2Router02 {
+    address public immutable weth;
+    MockERC20 public immutable usdg;
+    uint256 public immutable usdgPerEth; // 18-dec
+
+    constructor(address weth_, address usdg_, uint256 usdgPerEth_) {
+        weth = weth_;
+        usdg = MockERC20(usdg_);
+        usdgPerEth = usdgPerEth_;
+    }
+
+    function WETH() external view returns (address) {
+        return weth;
+    }
+
+    function swapExactETHForTokens(
+        uint256 amountOutMin,
+        address[] calldata path,
+        address to,
+        uint256 /* deadline */
+    ) external payable returns (uint256[] memory amounts) {
+        require(path.length == 2 && path[0] == weth && path[1] == address(usdg), "path");
+        uint256 out = msg.value * usdgPerEth / 1e18;
+        require(out >= amountOutMin, "slippage");
+        usdg.mint(to, out);
+        amounts = new uint256[](2);
+        amounts[0] = msg.value;
+        amounts[1] = out;
+    }
+
+    function swapExactTokensForTokens(
+        uint256 amountIn,
+        uint256 amountOutMin,
+        address[] calldata path,
+        address to,
+        uint256 /* deadline */
+    ) external returns (uint256[] memory amounts) {
+        require(path.length == 2 && path[0] == weth && path[1] == address(usdg), "path");
+        uint256 out = amountIn * usdgPerEth / 1e18;
+        require(out >= amountOutMin, "slippage");
+        require(IERC20(weth).transferFrom(msg.sender, address(this), amountIn), "pull");
+        usdg.mint(to, out);
+        amounts = new uint256[](2);
+        amounts[0] = amountIn;
+        amounts[1] = out;
+    }
+}
+

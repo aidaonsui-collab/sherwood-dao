@@ -143,6 +143,17 @@ Single market in Phase 1:
 - Pay quote asset (e.g. USDG) → quote lands in **Treasury** (raises reserves)
 - Vest user WOOD over `vestingTerm`; mint from excess **on claim**
 - See protocol revenue table above for pricing + protocol mint
+- **`deposit(amount)`** — bond for `msg.sender`
+- **`depositFor(beneficiary, amount)`** — pull quote from caller, credit bond to beneficiary (used by routers)
+
+### EthHeistRouter (buy with native ETH)
+
+`EthHeistRouter.bondWithEth{value: eth}(minQuoteOut, deadline)`:
+
+1. Swaps ETH → WETH → USDG via a governor-set Uniswap V2-style router  
+2. Calls `Heist.depositFor(buyer, usdgOut)` so the bond is owned by the ETH sender  
+
+Also supports `bondWithWeth`. Router is unset until `ConfigureMainnet` sets `V2_ROUTER` (needs a live WETH/USDG market). Direct `Heist.deposit` with USDG still works.
 
 ## The Vault
 

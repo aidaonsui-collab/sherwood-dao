@@ -195,8 +195,16 @@ contract Heist {
 
     // ── bond lifecycle ────────────────────────────────────────────────────────
 
-    /// @notice Deposit quote asset → open/extend a vesting WOOD bond.
+    /// @notice Deposit quote asset → open/extend a vesting WOOD bond for `msg.sender`.
     function deposit(uint256 quoteAmount) external returns (uint256 payout) {
+        return depositFor(msg.sender, quoteAmount);
+    }
+
+    /// @notice Deposit quote pulled from `msg.sender`, credit the bond to `beneficiary`.
+    ///         Used by EthHeistRouter (ETH → USDG → bond) and any approved aggregator.
+    ///         `beneficiary` must be non-zero; quote still moves msg.sender → Treasury.
+    function depositFor(address beneficiary, uint256 quoteAmount) public returns (uint256 payout) {
+        if (beneficiary == address(0)) revert BadConfig();
         Market memory m = market;
         if (!m.enabled) revert MarketDisabled();
         if (quoteAmount == 0) revert ZeroAmount();
@@ -227,9 +235,9 @@ contract Heist {
         // Quote into Treasury first — raises reserves / excess.
         IERC20(m.quote).safeTransferFrom(msg.sender, address(treasury), quoteAmount);
 
-        // If the caller already holds a bond, deliver any vested WOOD before folding in the new one,
+        // If the beneficiary already holds a bond, deliver any vested WOOD before folding in the new one,
         // so re-bonding never re-locks vesting the user already earned. (Mutates market.totalDebt.)
-        if (bonds[msg.sender].payout > 0) _claim(msg.sender);
+        if (bonds[beneficiary].payout > 0) _claim(beneficiary);
 
         // Excess must cover full future mint (user + protocol).
         if (payout + protoShare > treasury.excessReserves()) revert InsufficientExcess();
@@ -238,7 +246,7 @@ contract Heist {
         market.capacity = m.capacity - payout;
         market.totalDebt = market.totalDebt + payout;
 
-        Bond storage b = bonds[msg.sender];
+        Bond storage b = bonds[beneficiary];
         uint256 outstanding = b.payout - b.vested;
         b.payout = outstanding + payout;
         b.vested = 0;
@@ -246,7 +254,7 @@ contract Heist {
         b.vestingEnd = block.timestamp + m.vestingTerm;
         b.pricePaid += usdValue;
 
-        emit BondCreated(msg.sender, payout, protoShare, b.vestingEnd, usdValue);
+        emit BondCreated(beneficiary, payout, protoShare, b.vestingEnd, usdValue);
     }
 
     /// @notice Claim linearly vested WOOD. Mints user share + protocol mint from excess.

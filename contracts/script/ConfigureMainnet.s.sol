@@ -8,6 +8,7 @@ import {Treasury} from "../src/Treasury.sol";
 import {Heist} from "../src/Heist.sol";
 import {RangeBound} from "../src/RangeBound.sol";
 import {TaxCollector} from "../src/TaxCollector.sol";
+import {EthHeistRouter} from "../src/EthHeistRouter.sol";
 import {ManualOracle} from "../src/oracles/ManualOracle.sol";
 
 /**
@@ -38,6 +39,9 @@ import {ManualOracle} from "../src/oracles/ManualOracle.sol";
  *   SGOV_PRICE_WAD       - deploy ManualOracle at this price if SGOV_ORACLE unset
  *   SGOV_UI_MULT_WAD     - haircut (default 1e18 = full RFV; e.g. 0.9e18 for equities-style)
  *   SGOV_DECIMALS        - if unset, read IERC20Metadata.decimals()
+ *   ETH_HEIST_ROUTER     - EthHeistRouter from DeployMainnet (if WETH was set)
+ *   V2_ROUTER            - also wires EthHeistRouter.setRouter for ETH → USDG → bond
+ *                          (same V2 router as TaxCollector when path includes WETH/USDG)
  *
  * Usage:
  *   cd contracts && set -a && source .env && set +a
@@ -88,7 +92,10 @@ contract ConfigureMainnet is Script {
         // 3) TaxCollector convert path (router + oracle + slippage)
         _maybeConfigureTaxCollector(taxCollector, woodSpot);
 
-        // 4) RangeBound spot feed
+        // 4) EthHeistRouter: same V2_ROUTER for ETH → USDG → Heist.depositFor
+        _maybeConfigureEthHeistRouter();
+
+        // 5) RangeBound spot feed
         if (woodSpot != address(0)) {
             RangeBound(rangeBound).setSpotOracle(woodSpot);
             console2.log("RangeBound.spotOracle", woodSpot);
@@ -96,10 +103,10 @@ contract ConfigureMainnet is Script {
             console2.log("RangeBound spot: SKIP (set WOOD_SPOT_ORACLE or WOOD_SPOT_PRICE_WAD)");
         }
 
-        // 5) Heist USDG bond market
+        // 6) Heist USDG bond market
         _maybeSetHeistMarket(heist, treasury, usdg, usdgOracle);
 
-        // 6) Optional second reserve (SGOV / equities-style)
+        // 7) Optional second reserve (SGOV / equities-style)
         _maybeRegisterSgov(treasury);
 
         vm.stopBroadcast();
@@ -160,6 +167,22 @@ contract ConfigureMainnet is Script {
         WOOD(wood).setTaxedPair(pair, true);
         require(WOOD(wood).isTaxedPair(pair), "pair not taxed");
         console2.log("setTaxedPair", pair, true);
+    }
+
+    function _maybeConfigureEthHeistRouter() internal {
+        address ethRouter = _envAddrOptional("ETH_HEIST_ROUTER");
+        address v2 = _envAddrOptional("V2_ROUTER");
+        if (ethRouter == address(0)) {
+            console2.log("EthHeistRouter: SKIP (set ETH_HEIST_ROUTER from DeployMainnet)");
+            return;
+        }
+        if (v2 == address(0)) {
+            console2.log("EthHeistRouter.router: SKIP (set V2_ROUTER for WETH/USDG path)");
+            return;
+        }
+        EthHeistRouter(payable(ethRouter)).setRouter(v2);
+        console2.log("EthHeistRouter.router", v2);
+        console2.log("Buyers: ethRouter.bondWithEth{value: eth}(minUsdgOut, deadline)");
     }
 
     function _maybeConfigureTaxCollector(address taxCollector, address woodSpot) internal {

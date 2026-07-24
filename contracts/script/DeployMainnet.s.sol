@@ -13,6 +13,7 @@ import {Vault} from "../src/Vault.sol";
 import {RangeBound} from "../src/RangeBound.sol";
 import {Redeem} from "../src/Redeem.sol";
 import {TaxCollector} from "../src/TaxCollector.sol";
+import {EthHeistRouter} from "../src/EthHeistRouter.sol";
 import {ManualOracle} from "../src/oracles/ManualOracle.sol";
 
 /**
@@ -28,6 +29,9 @@ import {ManualOracle} from "../src/oracles/ManualOracle.sol";
  * Optional env:
  *   PLATFORM_WALLET  - team/platform recipient for TaxCollector USDG split + WOOD.setTax
  *                      snapshot. Defaults to deployer.
+ *   WETH_ADDRESS     - WETH on 4663. If set, deploys EthHeistRouter (ETH → USDG → Heist bond).
+ *                      Router swap path still needs ConfigureMainnet V2_ROUTER once a WETH/USDG
+ *                      market exists.
  *
  * Tax is permanently locked at deploy (taxLocked=true) — same as testnet live proof.
  * setTaxedPair remains open so the real WOOD market can still be listed after deploy.
@@ -77,9 +81,11 @@ contract DeployMainnet is Script {
         address rangeBound;
         address redeem;
         address taxCollector;
+        address ethHeistRouter;
         address usdg;
         address usdgOracle;
         address platform;
+        address weth;
         uint256 seedRaw;
         uint256 reserves;
         uint256 excess;
@@ -106,10 +112,15 @@ contract DeployMainnet is Script {
         uint256 pk = vm.envUint("PRIVATE_KEY");
         address deployer = vm.addr(pk);
         address platform = vm.envOr("PLATFORM_WALLET", deployer);
+        address weth = address(0);
+        try vm.envAddress("WETH_ADDRESS") returns (address w) {
+            weth = w;
+        } catch {}
 
         console2.log("Deployer       ", deployer);
         console2.log("Chain ID       ", block.chainid);
         console2.log("USDG           ", usdg);
+        console2.log("WETH           ", weth);
         console2.log("SEED_USDG_RAW  ", seedRaw);
         console2.log("PLATFORM_WALLET", platform);
         console2.log("TAX_LOCK       ", true);
@@ -121,7 +132,7 @@ contract DeployMainnet is Script {
         }
 
         vm.startBroadcast(pk);
-        Deployed memory d = _deployAll(deployer, platform, usdg, seedRaw);
+        Deployed memory d = _deployAll(deployer, platform, usdg, weth, seedRaw);
         vm.stopBroadcast();
 
         console2.log("");
@@ -136,7 +147,9 @@ contract DeployMainnet is Script {
         console2.log("RangeBound     ", d.rangeBound);
         console2.log("Redeem         ", d.redeem);
         console2.log("TaxCollector   ", d.taxCollector);
+        console2.log("EthHeistRouter ", d.ethHeistRouter);
         console2.log("USDG           ", d.usdg);
+        console2.log("WETH           ", d.weth);
         console2.log("USDG oracle    ", d.usdgOracle);
         console2.log("Platform       ", d.platform);
         console2.log("seed raw       ", d.seedRaw);
@@ -151,11 +164,15 @@ contract DeployMainnet is Script {
         console2.log("Docs: script/MAINNET_POST_DEPLOY.md");
     }
 
-    function _deployAll(address deployer, address platform, address usdg, uint256 seedRaw)
-        internal
-        returns (Deployed memory d)
-    {
+    function _deployAll(
+        address deployer,
+        address platform,
+        address usdg,
+        address weth,
+        uint256 seedRaw
+    ) internal returns (Deployed memory d) {
         d.usdg = usdg;
+        d.weth = weth;
         d.seedRaw = seedRaw;
         d.platform = platform;
 
@@ -174,6 +191,9 @@ contract DeployMainnet is Script {
         d.rangeBound = address(new RangeBound(d.auth, d.wood, d.treasury, d.usdg));
         d.redeem = address(new Redeem(d.auth, d.wood, d.treasury, d.usdg));
         d.taxCollector = address(new TaxCollector(d.auth, d.wood, d.usdg));
+        if (weth != address(0)) {
+            d.ethHeistRouter = address(new EthHeistRouter(d.auth, d.heist, weth, usdg));
+        }
 
         _grantRoles(d, deployer);
         _wireTax(d);
