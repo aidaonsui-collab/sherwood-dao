@@ -49,12 +49,12 @@ import {ManualOracle} from "../src/oracles/ManualOracle.sol";
  *   - Full WOOD skim → TaxCollector; convert() splits USDG same ratio to
  *     Treasury (reserves) vs platform wallet
  *
- * Explicitly NOT done here (follow-ups once a real WOOD/USDG pool exists):
- *   - Heist.setMarket
- *   - WOOD.setTaxedPair(pool)  — tax is live but inactive until a pair is registered
- *   - TaxCollector.setRouter / setWoodOracle (needed before convert())
+ * Explicitly NOT done here — run ConfigureMainnet.s.sol after pool/router exist:
+ *   - WOOD.setTaxedPair(pool)
+ *   - TaxCollector.setRouter / setWoodOracle
+ *   - Heist.setMarket, RangeBound.setSpotOracle, optional SGOV register
  *
- * Post-deploy stake/unstake cast commands: script/MAINNET_POST_DEPLOY.md
+ * Post-deploy: script/ConfigureMainnet.s.sol + script/MAINNET_POST_DEPLOY.md
  */
 contract DeployMainnet is Script {
     uint256 internal constant CHAIN_ID = 4663;
@@ -147,8 +147,8 @@ contract DeployMainnet is Script {
         console2.log("Transfer tax: 5% (500 bps) on registered pairs (testnet parity).");
         console2.log("TaxCollector USDG split: 33.4% Treasury / 66.6% platform.");
         console2.log("taxLocked      ", d.taxLocked, "(permanent - setTax disabled)");
-        console2.log("No Heist market / no setTaxedPair yet - register pool then WOOD.setTaxedPair.");
-        console2.log("Post-deploy smoke cast: script/MAINNET_POST_DEPLOY.md");
+        console2.log("Follow-ups (pair, convert, Heist, spot, SGOV): ConfigureMainnet.s.sol");
+        console2.log("Docs: script/MAINNET_POST_DEPLOY.md");
     }
 
     function _deployAll(address deployer, address platform, address usdg, uint256 seedRaw)

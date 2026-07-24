@@ -58,7 +58,7 @@ every split, every recipient, and every resulting mint or skim is public state a
 | **Bond protocol mint** | Extra WOOD minted on each claim (V1 DAO mint, lite); split between Treasury and an optional disclosed founder fee | `protocolMintBps = 1000` (10% of user payout); `founderFeeBps = 0` (0% of that 10% — i.e. 100% to Treasury) |
 | **Vault interest** | Cooler-style borrow APR; repay → Treasury | `interestBps = 50` (0.50% APR), 100% to Treasury, no founder-fee split |
 | **Stake / unstake** | — | **0** |
-| **WOOD transfer tax** | Buy/sell tax on transfers into/out of a registered pair only; full WOOD skim → TaxCollector; convert() sells WOOD→USDG and splits stables | **Mainnet deploy: `taxBps = 500` (5%)** with 66.6% platform / 33.4% treasury split (testnet parity). Contract default at construction is still 0 until `DeployMainnet` wires it. Inert until `setTaxedPair`. Wallet-to-wallet, staking, mint/burn never taxed |
+| **WOOD transfer tax** | Buy/sell tax on transfers into/out of a registered pair only; full WOOD skim → TaxCollector; convert() sells WOOD→USDG and splits stables | **Mainnet deploy: `taxBps = 500` (5%), permanently locked**, 66.6% platform / 33.4% treasury split (testnet parity). Inert until `ConfigureMainnet` / `setTaxedPair`. Wallet-to-wallet, staking, mint/burn never taxed. TaxCollector oracle floor scales to USDG native decimals (6 on mainnet). |
 | **POL fees** (later) | Own WOOD/USDG LP NFT | 100% to Treasury |
 
 ### Transfer tax (WOOD only)

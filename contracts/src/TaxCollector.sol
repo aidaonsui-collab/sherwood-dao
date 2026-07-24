@@ -2,6 +2,7 @@
 pragma solidity ^0.8.26;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {Authority} from "./Authority.sol";
 import {IPriceOracle} from "./interfaces/IPriceOracle.sol";
@@ -43,6 +44,9 @@ contract TaxCollector {
     Authority public immutable authority;
     IERC20 public immutable wood;
     IERC20 public immutable usdg;
+    /// @notice Native decimals of `usdg` (e.g. 6 on mainnet USDG, 18 in unit tests).
+    ///         Oracle fair value is computed in 18-dec USD then scaled to this.
+    uint8 public immutable usdgDecimals;
 
     /// @notice V2-style router used by convert(). Governor-settable (no live WOOD market at ship time).
     address public router;
@@ -88,6 +92,9 @@ contract TaxCollector {
         authority = Authority(authority_);
         wood = IERC20(wood_);
         usdg = IERC20(usdg_);
+        uint8 dec = IERC20Metadata(usdg_).decimals();
+        if (dec > 18) revert BadConfig();
+        usdgDecimals = dec;
         // Default split: 100% treasury until governor sets otherwise (safe no-platform default).
         treasuryBps = BPS;
         teamBps = 0;
@@ -144,13 +151,17 @@ contract TaxCollector {
     // ── views ─────────────────────────────────────────────────────────────────
 
     /// @notice Minimum USDG out for `woodAmount` at the oracle price after maxSlippageBps.
-    ///         Assumes WOOD and USDG are both 18-decimal and the oracle is WOOD/USD (USDG ≈ $1).
+    ///         WOOD is 18-dec; oracle is WOOD/USD (18-dec WAD, USDG ≈ $1). Result is in USDG's
+    ///         native decimals (6 on mainnet, 18 in mocks).
     function minUsdgFromOracle(uint256 woodAmount) public view returns (uint256) {
         if (address(woodOracle) == address(0)) revert NotConfigured();
         (uint256 price,) = woodOracle.latestPrice();
         if (price == 0) revert ZeroPrice();
-        uint256 fair = woodAmount * price / WAD;
-        return fair * (BPS - maxSlippageBps) / BPS;
+        // fair18: 18-dec USD notional (= 18-dec USDG-equivalent)
+        uint256 fair18 = woodAmount * price / WAD;
+        fair18 = fair18 * (BPS - maxSlippageBps) / BPS;
+        if (usdgDecimals == 18) return fair18;
+        return fair18 / (10 ** (18 - usdgDecimals));
     }
 
     // ── convert ───────────────────────────────────────────────────────────────
