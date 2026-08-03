@@ -155,12 +155,23 @@ contract DeployHookTestnet is Script {
         WOOD(d.wood).approve(d.swapRouter, type(uint256).max);
         MockUSD6(d.usdg).approve(d.swapRouter, type(uint256).max);
 
+        // RANGE MUST BE BUILT FROM THE ACTUAL TICK, NOT HARDCODED AROUND 0.
+        //
+        // With 18dp WOOD against 6dp USDG, economic parity is a RAW ratio of 1e12 — tick ~276,324,
+        // not 0. The first live run seeded [-6000, 6000], put the whole position out of range,
+        // deposited WOOD only, and left the PoolManager holding ZERO USDG; the hook then correctly
+        // reverted trying to take its fee. Unit tests never caught it because the mock there is
+        // decimal-matched. Derive the centre, always.
+        int24 centre = TickMath.getTickAtSqrtPrice(sqrtPrice);
+        centre = (centre / int24(60)) * int24(60);
+        if (centre < 0 && centre % int24(60) != 0) centre -= int24(60);
+
         PoolModifyLiquidityTest(d.lpRouter).modifyLiquidity(
             _poolKey(d),
             IPoolManager.ModifyLiquidityParams({
-                tickLower: int24(-6000),
-                tickUpper: int24(6000),
-                liquidityDelta: int256(1e18),
+                tickLower: centre - int24(6000),
+                tickUpper: centre + int24(6000),
+                liquidityDelta: int256(5e15),
                 salt: bytes32(0)
             }),
             ""
