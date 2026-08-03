@@ -16,7 +16,8 @@ A treasury-backed reserve currency (`WOOD`) with Olympus-shaped seatbelts from d
 | Bonds | `Heist` | Live (single market) |
 | Borrow vs backing | `Vault` | Live (core math) |
 | Band ops | `RangeBound` | Skeleton (band gating + hooks) |
-| Oracles | `MockOracle`, `ManualOracle` | Bootstrap |
+| v4 pool fee + band | `SherwoodHook` | Phase 2 (spec + implementation; not deployed) |
+| Oracles | `MockOracle`, `ManualOracle`, hook TWAP | Bootstrap + pool TWAP |
 | Council | — | Deferred |
 
 ## Backing formula
@@ -58,7 +59,8 @@ every split, every recipient, and every resulting mint or skim is public state a
 | **Bond protocol mint** | Extra WOOD minted on each claim (V1 DAO mint, lite); split between Treasury and an optional disclosed founder fee | `protocolMintBps = 1000` (10% of user payout); `founderFeeBps = 0` (0% of that 10% — i.e. 100% to Treasury) |
 | **Vault interest** | Cooler-style borrow APR; repay → Treasury | `interestBps = 50` (0.50% APR), 100% to Treasury, no founder-fee split |
 | **Stake / unstake** | — | **0** |
-| **WOOD transfer tax** | Buy/sell tax on transfers into/out of a registered pair only; full WOOD skim → TaxCollector; convert() sells WOOD→USDG and splits stables | **Mainnet deploy: `taxBps = 500` (5%), permanently locked**, 66.6% platform / 33.4% treasury split (testnet parity). Inert until `ConfigureMainnet` / `setTaxedPair`. Wallet-to-wallet, staking, mint/burn never taxed. TaxCollector oracle floor scales to USDG native decimals (6 on mainnet). |
+| **v4 hook fee (Phase 2)** | `SherwoodHook` skims protocol fee in **USDG only** on WOOD/USDG Uniswap v4 swaps (hook deltas, not LP fee); band-modulated rates around RFV | In-band **5%** buy/sell (matches locked `taxBps`); below band: sell 20% / buy 0%; above band: sell 1% / buy 15%. **100% to Treasury** (constructor-immutable destination; no platform split on the swap path). See `UNIV4_HOOK_SPEC.md`. |
+| **WOOD transfer tax** | Buy/sell tax on transfers into/out of a registered pair only; full WOOD skim → TaxCollector; convert() sells WOOD→USDG and splits stables | **Mainnet deploy: `taxBps = 500` (5%), permanently locked**, 66.6% platform / 33.4% treasury split when used. **Inert for the v4 market** — do not `setTaxedPair` the v4 pool or PoolManager. Optional legacy path for a V2 pair only. |
 | **POL fees** (later) | Own WOOD/USDG LP NFT | 100% to Treasury |
 
 ### Transfer tax (WOOD only)
@@ -186,13 +188,17 @@ If market price drops below this payout, buying WOOD and redeeming here is free 
 buy pressure is the floor defense. Premium to RFV remains market opinion; RFV is the contract
 fact.
 
-### RangeBound (guardian ask side — unchanged)
+### RangeBound (guardian ask side) + v4 automated ask
 
 - Band around `backingPerWood`: default 95%–105%, spot from `woodSpotOracle`
-- `executeAsk` (sell into strength above the upper band) stays **guardian-operated** exactly
-  as today — there is no NET-style equivalent for the ask, so it is not automated here
+- `executeAsk` (sell into strength above the upper band) stays **guardian-operated** for
+  discretionary ops
+- **Phase 2 automated ask:** `SherwoodHook` applies directional swap fees from the same band
+  (expensive buys / cheap sells above band; cheap buys / expensive sells below) continuously
+  and permissionlessly — see `UNIV4_HOOK_SPEC.md`. Does not call or replace `executeAsk`.
+- Optional: point `RangeBound.setSpotOracle(hook)` once the hook TWAP has live history
 - `executeBid` remains as a skeleton for discretionary guardian ops; day-to-day floor defense
-  is now Redeem, not a deferred DEX bid
+  is Redeem (+ below-band sell fee on the v4 pool)
 
 ## Roles (`Authority`)
 
